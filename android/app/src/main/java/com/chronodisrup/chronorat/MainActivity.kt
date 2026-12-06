@@ -62,9 +62,10 @@ class MainActivity : ComponentActivity() {
                         )
                         Text("This app sends only the device label, model, and battery percentage after you enroll.")
                         Button(
-                            enabled = !busy && prefs.getString("token", null) == null && enrollmentCode.isNotBlank(),
+                            enabled = !busy && !enrolled && enrollmentCode.isNotBlank(),
                             onClick = {
                                 busy = true
+                                prefs.edit().putString("server_url", serverUrl.trimEnd('/')).apply()
                                 message = "Contacting server…"
                                 Thread {
                                     val result = runCatching {
@@ -80,14 +81,14 @@ class MainActivity : ComponentActivity() {
                                             .apply()
                                         "Enrolled. Device ID: " + response.getString("device_id")
                                     }.getOrElse { "Enrollment failed: " + it.message }
-                                    runOnUiThread { message = result; busy = false }
+                                    runOnUiThread { message = result; busy = false; if (result.startsWith("Enrolled.")) enrolled = true }
                                 }.start()
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(if (busy) "Please wait…" else "Enroll this device") }
 
                         Button(
-                            enabled = !busy && prefs.getString("token", null) != null,
+                            enabled = !busy && enrolled,
                             onClick = {
                                 busy = true
                                 Thread {
