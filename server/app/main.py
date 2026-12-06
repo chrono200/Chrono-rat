@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("CHRONO_DATABASE", str(APP_DIR.parent / "chrono.db")))
 ADMIN_KEY = os.getenv("CHRONO_ADMIN_KEY", "")
+ENROLLMENT_CODE = os.getenv("CHRONO_ENROLLMENT_CODE", "")
 
 app = FastAPI(
     title="Chrono RAT API",
@@ -66,6 +67,7 @@ def on_startup() -> None:
 
 
 class EnrollmentRequest(BaseModel):
+    enrollment_code: str = Field(min_length=1, max_length=128)
     label: str = Field(min_length=1, max_length=80)
     model: str = Field(min_length=1, max_length=120)
 
@@ -104,7 +106,11 @@ def health() -> dict[str, str]:
 
 @app.post("/api/v1/devices/enroll", status_code=201)
 def enroll(payload: EnrollmentRequest) -> dict[str, str]:
-    """Enroll only when the device owner explicitly initiates this request in the app."""
+    """Enroll only after explicit owner action and a configured one-time/shared enrollment code."""
+    if not ENROLLMENT_CODE:
+        raise HTTPException(status_code=503, detail="Device enrollment is not configured.")
+    if not secrets.compare_digest(payload.enrollment_code, ENROLLMENT_CODE):
+        raise HTTPException(status_code=403, detail="Invalid enrollment code.")
     device_id = str(uuid4())
     token = secrets.token_urlsafe(32)
     with database() as db:
