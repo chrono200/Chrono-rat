@@ -29,6 +29,9 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("chrono_device", Context.MODE_PRIVATE)
         setContent {
             var label by remember { mutableStateOf(Build.MODEL.take(60)) }
+            var enrollmentCode by remember { mutableStateOf("") }
+            var serverUrl by remember { mutableStateOf(prefs.getString("server_url", BuildConfig.API_BASE_URL) ?: BuildConfig.API_BASE_URL) }
+            var enrolled by remember { mutableStateOf(prefs.getString("token", null) != null) }
             var message by remember { mutableStateOf("Not enrolled. Enrollment requires your action.") }
             var busy by remember { mutableStateOf(false) }
             MaterialTheme {
@@ -39,7 +42,18 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Text("CHRONO RAT", style = MaterialTheme.typography.headlineMedium)
                         Text("Consent-based device administration")
-                        Text("Server: " + BuildConfig.API_BASE_URL)
+                        OutlinedTextField(
+                            value = serverUrl,
+                            onValueChange = { serverUrl = it },
+                            label = { Text("HTTPS server URL") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = enrollmentCode,
+                            onValueChange = { enrollmentCode = it },
+                            label = { Text("Enrollment code") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         OutlinedTextField(
                             value = label,
                             onValueChange = { label = it },
@@ -48,7 +62,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Text("This app sends only the device label, model, and battery percentage after you enroll.")
                         Button(
-                            enabled = !busy && prefs.getString("token", null) == null,
+                            enabled = !busy && prefs.getString("token", null) == null && enrollmentCode.isNotBlank(),
                             onClick = {
                                 busy = true
                                 message = "Contacting server…"
@@ -56,12 +70,13 @@ class MainActivity : ComponentActivity() {
                                     val result = runCatching {
                                         val response = request(
                                             "/api/v1/devices/enroll",
-                                            JSONObject().put("label", label).put("model", Build.MODEL),
+                                            JSONObject().put("enrollment_code", enrollmentCode).put("label", label).put("model", Build.MODEL),
                                             null
                                         )
                                         prefs.edit()
                                             .putString("device_id", response.getString("device_id"))
                                             .putString("token", response.getString("device_token"))
+                                            .putString("server_url", serverUrl.trimEnd('/'))
                                             .apply()
                                         "Enrolled. Device ID: " + response.getString("device_id")
                                     }.getOrElse { "Enrollment failed: " + it.message }
@@ -93,6 +108,13 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Send health check-in") }
                         Text(message)
+                        if (prefs.getString("token", null) != null) {
+                            Button(onClick = {
+                                prefs.edit().remove("token").remove("device_id").apply()
+                                enrolled = false
+                                message = "Disconnected on this device. Ask the administrator to revoke its server record."
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Disconnect this device") }
+                        }
                         Text("You can stop using this app or uninstall it at any time. An administrator can revoke this device.")
                     }
                 }
@@ -101,7 +123,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun request(path: String, body: JSONObject, token: String?): JSONObject {
-        val base = BuildConfig.API_BASE_URL.trimEnd('/')
+        val base = getSharedPreferences("chrono_device", Context.MODE_PRIVATE)
+            .getString("server_url", BuildConfig.API_BASE_URL)!!.trimEnd('/')
         require(base.startsWith("https://")) { "Configure an HTTPS server URL before enrollment." }
         val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
